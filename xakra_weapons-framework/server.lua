@@ -55,16 +55,16 @@ function addItem(source, item, amount, metadata)
     return exports.vorp_inventory:addItem(source, item, amount, metadata)
 end
 
-function createWeapon(source, weaponName, ammo, components, comps, callback, serial, label, desc)
-    exports.vorp_inventory:createWeapon(source, weaponName, ammo, components, comps, callback, serial, label, desc)
+function createWeapon(source, weaponName, ammo, components, comps, callback, weaponId, serial, label, desc)
+    exports.vorp_inventory:createWeapon(source, weaponName, ammo, components, comps, callback, weaponId, serial, label, desc)
 end
 
 function subItem(source, item, amount, metadata, callback)
     exports.vorp_inventory:subItem(source, item, amount, metadata, callback)
 end
 
-function subWeapon(source, weaponId, callback)
-    exports.vorp_inventory:subWeapon(source, weaponId, callback)
+function deleteWeapon(source, weaponId, callback)
+    exports.vorp_inventory:deleteWeapon(source, weaponId, callback)
 end
 
 function CloseInv(source, invId)
