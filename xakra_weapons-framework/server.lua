@@ -64,7 +64,11 @@ function subItem(source, item, amount, metadata, callback)
 end
 
 function deleteWeapon(source, weaponId, callback)
-    exports.vorp_inventory:deleteWeapon(source, weaponId, callback)
+    exports.vorp_inventory:subWeapon(source, weaponId, function(success)
+        if success then
+            exports.vorp_inventory:deleteWeapon(source, weaponId, callback)
+        end
+    end)
 end
 
 function CloseInv(source, invId)
