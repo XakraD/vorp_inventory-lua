@@ -20,6 +20,44 @@ function GetCharacter(source)
     return VORPcore.getUser(source).getUsedCharacter
 end
 
+--########################## EXPERIENCE ##########################
+-- Type: 'Store' (vorp xp by default) or 'Craft' (gunsmith_exp table by default). Edit these functions to use your own experience system
+CreateThread(function()
+    if not Config.Exp.Craft then return end
+
+    exports.oxmysql:execute([[
+        CREATE TABLE IF NOT EXISTS `gunsmith_exp` (
+            `identifier` varchar(50) NOT NULL,
+            `charid` int(11) NOT NULL,
+            `exp` int(11) DEFAULT (0) NOT NULL,
+            CONSTRAINT `FK_gunsmith_exp_characters` FOREIGN KEY (`charid`) REFERENCES `characters` (`charidentifier`) ON DELETE CASCADE ON UPDATE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+    ]])
+end)
+
+function GetExp(source, Type)  -- Type: 'Store' or 'Craft'
+    local Character = GetCharacter(source)
+
+    if Type == 'Store' then return Character.xp or 0 end
+
+    local Result = exports.oxmysql:executeSync('SELECT exp FROM gunsmith_exp WHERE charid = ?', { Character.charIdentifier })
+
+    if not Result[1] then
+        exports.oxmysql:executeSync('INSERT INTO gunsmith_exp (identifier, charid, exp) VALUES (?, ?, 0)', { Character.identifier, Character.charIdentifier })
+    end
+
+    return Result[1] and Result[1].exp or 0
+end
+
+function AddExp(source, Type, amount)  -- Type: 'Store' or 'Craft'
+    local Character = GetCharacter(source)
+
+    if Type == 'Store' then return Character.addXp(amount) end
+
+    GetExp(source, Type)   -- Creates the row if it does not exist
+    exports.oxmysql:executeSync('UPDATE gunsmith_exp SET exp = exp + ? WHERE charid = ?', { amount, Character.charIdentifier })
+end
+
 function AddWebhook(title, webhook, description, color, name, logo, footerlogo, avatar)
     VORPcore.AddWebhook(title, webhook, description, color, name, logo, footerlogo, avatar)
 end
@@ -27,6 +65,36 @@ end
 function removeCurrency(source, currency, amount)
     local Character = GetCharacter(source)
     Character.removeCurrency(currency, amount) -- Remove money 1000 | 0 = money, 1 = gold, 2 = rol
+end
+
+function addCurrency(source, currency, amount)
+    local Character = GetCharacter(source)
+    Character.addCurrency(currency, amount) -- Add money 1000 | 0 = money, 1 = gold, 2 = rol
+end
+
+function OpenStorage(source, Id, Name, Capacity)
+    if not exports.vorp_inventory:isCustomInventoryRegistered(Id) then
+        exports.vorp_inventory:registerInventory({ id = Id, name = Name, limit = Capacity, acceptWeapons = true, shared = true, ignoreItemStackLimit = true, whitelistItems = false, UsePermissions = false, UseBlackList = false, whitelistWeapons = false })
+    else
+        exports.vorp_inventory:updateCustomInventorySlots(Id, Capacity)
+    end
+
+    exports.vorp_inventory:openInventory(source, Id)
+end
+
+function getUserInventoryItems(source)
+    return exports.vorp_inventory:getUserInventoryItems(source)
+end
+
+function getUserInventoryWeapons(source)
+    return exports.vorp_inventory:getUserInventoryWeapons(source)
+end
+
+function getWeaponComponents(source, weaponId)    -- V1 export is async, read it from the database
+    local Result = exports.oxmysql:executeSync('SELECT comps FROM loadout WHERE id = ?', { weaponId })
+    local comps = Result[1] and json.decode(Result[1].comps or '[]') or {}
+    if comps.nothing then comps = {} end
+    return comps
 end
 
 function RegisterUsableItem(item, cb)
@@ -60,15 +128,11 @@ function createWeapon(source, weaponName, ammo, components, comps, callback, wea
 end
 
 function subItem(source, item, amount, metadata, callback)
-    exports.vorp_inventory:subItem(source, item, amount, metadata, callback)
+    return exports.vorp_inventory:subItem(source, item, amount, metadata, callback)
 end
 
 function deleteWeapon(source, weaponId, callback)
-    exports.vorp_inventory:subWeapon(source, weaponId, function(success)
-        if success then
-            exports.vorp_inventory:deleteWeapon(source, weaponId, callback)
-        end
-    end)
+    return exports.vorp_inventory:subWeapon(source, weaponId) and exports.vorp_inventory:deleteWeapon(source, weaponId, callback)
 end
 
 function CloseInv(source, invId)
@@ -85,6 +149,10 @@ end
 
 function subItemID(source, id, callback)    -- breakable weapons
     exports.vorp_inventory:subItemID(source, id, callback)
+end
+
+function subDurability(source, item, amount)    -- durability (V1 items have no durability, the item is consumed)
+    return false
 end
 
 function setItemMetadata(source, itemId, metadata, amount, callback)    -- uses
@@ -116,8 +184,8 @@ AddEventHandler('syn_weapons:weaponused', function(data)
     local _source = source
 
     exports.oxmysql:execute('SELECT * FROM loadout WHERE id = @id ', { ['id'] = data.id }, function(result)
-        if result[1] then 
-            local components = json.decode(result[1].comps)
+        if result[1] then
+            local components = json.decode(result[1].comps or '[]') or {}
 
             if components.nothing then
                 components = {}
@@ -152,7 +220,7 @@ Updates = {
 
         exports.oxmysql:execute('UPDATE loadout SET conditionlevel = @degradation, dirtlevel = @dirt, rustlevel = @soot, mudlevel = @damage WHERE id = @id', Parameters)
     end,
-    
+
     Comps = function(source, weaponId, oldComps, newComps)
         local Parameters = {
             comps = json.encode(newComps),
